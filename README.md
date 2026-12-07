@@ -45,18 +45,19 @@ cp .env.example .env
 Edit `.env` with your settings:
 
 ```
-SECRET_KEY=generate-a-random-secret-key
+SECRET_KEY=your-secret-key-here-change-this
 FLASK_DEBUG=False
 
-DATABASE_PATH=database-path
+DATABASE_PATH=quotes.db
 
-SMTP_USERNAME=your-gmail@gmail.com
+SMTP_USERNAME=gmail@gmail.com
 SMTP_PASSWORD=your-gmail-app-password
 
-NOTIFICATION_EMAIL=your-email
+NOTIFICATION_EMAIL=owner-email@example.com
 
-RECAPTCHA_SITE_KEY=your-site-key
-RECAPTCHA_SECRET_KEY=your-secret-key
+BUSINESS_TIMEZONE=America/Vancouver
+
+RECAPTCHA_SECRET_KEY=your-recaptcha-secret-key
 ```
 
 ### 3. Set Up Gmail App Password
