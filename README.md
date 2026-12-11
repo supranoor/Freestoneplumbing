@@ -1,250 +1,430 @@
 # Freestone Plumbing - Backend Setup and Deployment Guide
 
-This is the Flask backend for the Freestone Plumbing website. It handles quote request form submissions, stores submissions in a SQLite database, sends email notifications, and provides Google reCAPTCHA spam protection. 
+This is the Flask backend for the Freestone Plumbing website. It receives quote
+requests from the contact form, stores them in a SQLite database, sends an email
+notification for each one, and checks Google reCAPTCHA to block spam.
 
 ## Features
 
-- Receives quote requests from the contact form
-- Stores submissions in SQLite database
-- Sends email notifications via Gmail SMTP
+- Receives quote requests from the contact form (`frontend/contact.html`)
+- Stores submissions in a SQLite database
+- Sends email notifications through Gmail SMTP
 - Google reCAPTCHA v2 spam protection
-- CORS support for frontend integration
+- CORS support so the frontend can call the API
 - Health check endpoint
+
+## Project Layout
+
+```
+frontend/        Static website (HTML, CSS, JS). This is the web root.
+  contact.html   Quote form. Holds the public reCAPTCHA site key.
+  script.js      Sends the form to the backend. Holds API_URL.
+backend/         Flask API (this folder)
+  app.py         Application (WSGI entry point: app:app)
+  config.py      Settings, including ALLOWED_ORIGINS for CORS
+  .env.example   Template for environment variables
+  requirements.txt
+```
 
 ## Prerequisites
 
 For local development:
 - Python 3.8 or higher
-- A Gmail account (for sending notifications)
+- A Gmail account with 2-Step Verification on (for sending notifications)
 - Google reCAPTCHA v2 keys
 
 For production:
 - A domain name
-- Web hosting that supports Python/Flask
-- Access to the hosting provider's DNS settings
-- Gmail account with an App Password
-- Google reCAPTCHA v2 production keys 
+- Web hosting that can run a Python (WSGI) application
+- Access to the domain's DNS settings
+- A Gmail account with an App Password
+- Google reCAPTCHA v2 keys with the production domain added
 
-## Setup Instructions
+---
 
-### 1. Install Python Dependencies
+# Local Setup
+
+All commands below are run from the `backend/` folder unless stated otherwise.
+
+### 1. Create a Virtual Environment and Install Dependencies
 
 ```bash
 cd backend
+python -m venv venv
+```
+
+Activate it:
+
+```bash
+# Windows (PowerShell)
+venv\Scripts\Activate.ps1
+
+# macOS / Linux
+source venv/bin/activate
+```
+
+Install the packages:
+
+```bash
 pip install -r requirements.txt
 ```
 
-### 2. Create Environment File
+### 2. Create the Environment File
 
-Copy the example environment file and fill in your values:
+Copy the template and fill in your values:
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` with your settings:
+`.env` settings:
 
 ```
-SECRET_KEY=your-secret-key-here-change-this
+SECRET_KEY=generate-a-random-secret-key
 FLASK_DEBUG=False
 
 DATABASE_PATH=quotes.db
 
-SMTP_USERNAME=gmail@gmail.com
-SMTP_PASSWORD=your-gmail-app-password
+SMTP_USERNAME=your-gmail@gmail.com
+SMTP_PASSWORD=your-16-character-app-password
 
-NOTIFICATION_EMAIL=owner-email@example.com
+NOTIFICATION_EMAIL=where-quote-emails-should-go@example.com
 
-BUSINESS_TIMEZONE=America/Vancouver
+BUSINESS_UTC_OFFSET_HOURS=-7
+BUSINESS_TZ_LABEL=PT
 
 RECAPTCHA_SECRET_KEY=your-recaptcha-secret-key
 ```
 
-### 3. Set Up Gmail App Password
+| Variable | Purpose |
+|---|---|
+| `SECRET_KEY` | Flask secret key. The API does not use sessions yet, but set it to a random value anyway. To make one, run `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `FLASK_DEBUG` | Kept for future use. **Note:** `python app.py` currently always starts in debug mode, whatever this is set to. Never use `python app.py` in production. |
+| `DATABASE_PATH` | Location of the SQLite file. A relative path such as `quotes.db` is relative to the folder the app is **started from**. In production, use an absolute path. |
+| `SMTP_USERNAME` | The Gmail address that sends the notifications |
+| `SMTP_PASSWORD` | Gmail **App Password**, not the normal account password (see step 3) |
+| `NOTIFICATION_EMAIL` | The address that receives the quote request emails |
+| `BUSINESS_UTC_OFFSET_HOURS` / `BUSINESS_TZ_LABEL` | Time zone for the submission times shown in emails (see below) |
+| `RECAPTCHA_SECRET_KEY` | reCAPTCHA **secret** key (see step 4) |
 
-Gmail requires an "App Password" for SMTP access:
+The `.env` file holds only the reCAPTCHA **secret** key. The public **site** key
+goes directly in `frontend/contact.html`. It is safe to make public, and the
+widget will not appear without it. If you change keys, update both places.
 
-1. Go to your [Google Account](https://myaccount.google.com/)
-2. Navigate to **Security** > **2-Step Verification** (enable if not already)
-3. Scroll down to **App passwords**
-4. Create a new app password for "Mail"
-5. Copy the 16-character password to your `.env` file as `SMTP_PASSWORD`
+**Time zone:** emails use a fixed UTC offset with no daylight saving time.
+British Columbia stopped changing its clocks in 2026 and now stays on UTC−7 all
+year ("Pacific Time"), so use `-7` / `PT`. The database stores times in UTC and
+converts them only when showing them, so the emails are correct whatever time
+zone the server uses.
+
+> **Important:** if `RECAPTCHA_SECRET_KEY` is empty, the backend **skips**
+> reCAPTCHA checks without warning. That is fine for local testing. In
+> production it must always be set.
+
+### 3. Set Up a Gmail App Password
+
+Gmail SMTP needs an App Password. Your normal Gmail password will not work, and
+Google has fully removed "Less secure app access".
+
+1. Turn on **2-Step Verification** for the Gmail account at
+   [Google Account > Security](https://myaccount.google.com/security).
+2. Open [App passwords](https://myaccount.google.com/apppasswords). You can also
+   search "App passwords" in the Google Account search bar.
+3. Type a name, for example `Freestone Website`, and click **Create**.
+4. Copy the 16-character password into `.env` as `SMTP_PASSWORD`. You can leave
+   the spaces out.
+
+Notes:
+- If the Gmail account's main password is changed, its App Passwords are
+  revoked. You will need to create a new one.
 
 ### 4. Set Up Google reCAPTCHA
 
-1. Go to the [reCAPTCHA Admin Console](https://www.google.com/recaptcha/admin)
-2. Click the **+** button to create a new site
-3. Choose **reCAPTCHA v2** > **"I'm not a robot" Checkbox**
-4. Add your domains (e.g., `localhost`, `freestoneplumbing.com`)
-5. Copy the **Site Key** and **Secret Key** to your `.env` file
-6. Update the `data-sitekey` attribute in `contact.html`:
+1. Go to the [reCAPTCHA Admin Console](https://www.google.com/recaptcha/admin).
+2. Click **+** to create a new site, or open the existing site's settings.
+3. Choose **reCAPTCHA v2** > **"I'm not a robot" Checkbox**.
+4. Add your domains, for example `localhost`, `freestoneplumbing.com` and
+   `www.freestoneplumbing.com`.
+5. Copy the **Secret Key** into `.env` as `RECAPTCHA_SECRET_KEY`.
+6. Copy the **Site Key** into the `data-sitekey` attribute in `frontend/contact.html`:
    ```html
    <div class="g-recaptcha" data-sitekey="YOUR_SITE_KEY_HERE"></div>
    ```
 
-### 5. Run the Development Server
+### 5. Run the Backend
 
 ```bash
 python app.py
 ```
 
-The server will start at `http://localhost:5000`
+The API starts at `http://localhost:5000`. To check it, open
+`http://localhost:5000/api/health`.
 
-### 6. Update Frontend API URL
+### 6. Serve the Frontend
 
-In `script.js`, update the `API_URL` variable for production:
+Serve the frontend over HTTP. Opening `contact.html` directly as a file
+(`file://`) breaks both CORS and reCAPTCHA. Use one of these options:
 
-```javascript
-const API_URL = 'https://your-domain.com/api/quote';
-```
+- **VS Code Live Server:** the workspace is already set to serve `frontend/` on
+  `http://localhost:5500`.
+- **Python:** from the `frontend/` folder, run `python -m http.server 5500`, then
+  open `http://localhost:5500/contact.html`.
 
-If the frontend and backend are hosted on different domains, the backend's CORS configuration must allow the frontend domain.
+Use `localhost`, not `127.0.0.1`, unless you have also added `127.0.0.1` to the
+reCAPTCHA domains. The backend already accepts requests from `localhost` and
+`127.0.0.1` on ports 5500 and 3000 (see `ALLOWED_ORIGINS` in `config.py`).
+
+---
 
 # Production Deployment
 
-The website is not production-ready until the following components have been configured:
+The website is not ready for production until all of these are configured:
 
 - Domain name
 - Web hosting
 - DNS records
-- Flask backend
+- Flask backend running under a production WSGI server
 - Environment variables
 - Gmail SMTP
-- Google reCAPTCHA
+- Google reCAPTCHA (production domain added)
+- Frontend `API_URL`
 - CORS
 - HTTPS/SSL
 - Production testing
 
-## Purchase the Domain
-The client should purchase and own the website domain.
-For example:
+## 1. Purchase the Domain
 
-freestoneplumbing.com
+The client should buy and own the website domain, for example
+`freestoneplumbing.com`. Register it with an account that the client or business
+controls.
 
-The domain should be registered using an account controlled by the client/business.
-After purchasing the domain, keep the following information available:
+Keep the following details available:
 
 - Domain registrar login
 - Domain name
 - DNS management access
 - Renewal information
 
-## Choose Web Hosting
-The Flask backend requires hosting that can run a Python application. 
-Possible hosting options include:
+## 2. Choose Web Hosting
 
-- cPanel hosting with Python support
-- A VPS such as DigitalOcean, Linode, or similar
-- Another managed hosting provider that supports Flask/Python
+The backend needs hosting that can run a Python WSGI application. Two common
+options:
 
-## Upload/Deploy the Website
-The production deployment should contain the website files and Flask backend.
+- **cPanel hosting with "Setup Python App"** (see Option A)
+- **A VPS** such as DigitalOcean or Linode (see Option B)
 
-If using Git, clone the repository on the server:
+Other managed hosts that support Flask also work. Follow their instructions for
+starting a WSGI app. The entry point is `app:app` in the `backend/` folder.
 
-```bash
-git clone YOUR_REPOSITORY_URL
-cd YOUR_PROJECT_DIRECTORY
-``` 
+## 3. Production Environment Variables
 
-Create a Python virtual environment:
+Set the same variables as in local setup, with production values. You can do
+this in one of two ways:
 
-```bash
-python3 -m venv venv
-source venv/bin/activate
+- Use the hosting provider's environment variable settings, **or**
+- Create a `backend/.env` file directly on the server. The app finds it
+  automatically.
+
+Never commit `.env` to Git. It is already listed in `.gitignore`.
+
+Production requirements:
+- `RECAPTCHA_SECRET_KEY` **must** be set. If it is empty, spam protection is off.
+- `DATABASE_PATH` should be an **absolute** path to a location that:
+  - persists across deployments,
+  - is outside the public web root, and
+  - can be written to by the user the app runs as. SQLite also needs write access
+    to the **folder** that holds the file.
+
+  Example: `/home/freestone/data/quotes.db`.
+
+## 4. Update the Frontend and CORS
+
+**Frontend API URL:** in `frontend/script.js`, change `API_URL` to the production
+API address. Example for the VPS setup in Option B:
+
+```javascript
+const API_URL = 'https://freestoneplumbing.com/api/quote';
 ```
-Install the required packages:
 
-```bash
-pip install -r requirements.txt
+**CORS:** in `backend/config.py`, uncomment or add the production domains in
+`ALLOWED_ORIGINS`:
+
+```python
+ALLOWED_ORIGINS = [
+    'https://freestoneplumbing.com',
+    'https://www.freestoneplumbing.com',
+    # ...the localhost entries can stay for local development
+]
 ```
 
-Do not upload or commit the local .env file to Git.
+Include **both** the www and non-www addresses. To the browser they are
+different origins. CORS applies whenever the page and the API are on different
+origins, for example a page on `www.` calling an API on the bare domain, or an
+API on a subdomain such as `api.freestoneplumbing.com`.
 
-Instead, configure the production environment variables through the hosting provider.
+## Option A: cPanel ("Setup Python App")
 
-## Run Flask using a Production Server
-The Flask development server should not be used for production.
+1. Upload the project. Put the contents of `frontend/` in the domain's document
+   root (usually `public_html/`). Put `backend/` **outside** `public_html`, for
+   example `/home/USER/freestone-backend`.
+2. In cPanel, open **Setup Python App** and click **Create Application**.
+3. Python version: 3.8 or higher.
+4. **Application root:** the backend folder, for example `freestone-backend`.
+5. **Application URL:** a subdomain works best, for example
+   `api.freestoneplumbing.com`. Create the subdomain first under **Domains**.
+6. **Application startup file:** `app.py`
+7. **Application Entry point:** `app`
+8. Click **Create**. Then, in the **Configuration files** box, enter
+   `requirements.txt` and click **Run Pip Install**.
+9. Add the environment variables in the app's **Environment variables** section,
+   or upload a `.env` file to the backend folder.
+10. Click **Restart**. Do this again after every code or setting change.
+11. Set `API_URL` in `frontend/script.js` to
+    `https://api.freestoneplumbing.com/api/quote`. Make sure both site addresses
+    are in `ALLOWED_ORIGINS`.
 
-Use a production WSGI server such as Gunicorn:
+cPanel runs the app with its own server (Passenger), so you do not need Gunicorn
+on cPanel.
 
-gunicorn -w 4 -b 0.0.0.0:5000 app:app
+## Option B: VPS (Nginx + Gunicorn)
 
-The hosting environment may provide its own method for starting the application. If so, use the hosting provider's recommended configuration.
+On this setup, Nginx serves `frontend/` and forwards `/api/` to Gunicorn. The
+page and the API share one domain.
 
-For VPS hosting, Gunicorn is commonly placed behind Nginx.
+1. SSH into the server and install Python 3, `python3-venv`, Nginx and Git.
+2. Clone the repository and install the dependencies:
+   ```bash
+   git clone YOUR_REPOSITORY_URL /srv/freestone
+   cd /srv/freestone/backend
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+   ```
+3. Create `/srv/freestone/backend/.env` with the production values (see section 3).
+4. Test Gunicorn by hand from the `backend/` folder:
+   ```bash
+   gunicorn -w 2 -b 127.0.0.1:5000 app:app
+   ```
+   Bind to `127.0.0.1`, not `0.0.0.0`, so the only public access is through Nginx.
+5. Keep it running with systemd. Create `/etc/systemd/system/freestone.service`:
+   ```ini
+   [Unit]
+   Description=Freestone Plumbing backend
+   After=network.target
 
-## Connect Domain to the Hosting Provider
-After purchasing the domain and setting up hosting, the domain must be connected to the hosting server.
+   [Service]
+   User=www-data
+   WorkingDirectory=/srv/freestone/backend
+   ExecStart=/srv/freestone/backend/venv/bin/gunicorn -w 2 -b 127.0.0.1:5000 app:app
+   Restart=always
 
-The hosting provider will provide the required DNS information.
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   Then run:
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now freestone
+   ```
+   Make sure the `User` can write to the database location.
+6. Configure Nginx, for example in `/etc/nginx/sites-available/freestone`:
+   ```nginx
+   server {
+       listen 80;
+       server_name freestoneplumbing.com www.freestoneplumbing.com;
 
-Depending on the hosting provider, this may involve either:
+       root /srv/freestone/frontend;
+       index index.html;
 
-- Changing the domain's nameservers to the hosting provider's nameservers, or
-- Adding DNS records manually.
+       location /api/ {
+           proxy_pass http://127.0.0.1:5000;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+       }
+   }
+   ```
+   Enable the site and reload Nginx:
+   ```bash
+   sudo ln -s /etc/nginx/sites-available/freestone /etc/nginx/sites-enabled/
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+7. Turn on HTTPS with Let's Encrypt. This also sets up the HTTP to HTTPS redirect:
+   ```bash
+   sudo apt install certbot python3-certbot-nginx
+   sudo certbot --nginx -d freestoneplumbing.com -d www.freestoneplumbing.com
+   ```
+8. Set `API_URL` in `frontend/script.js` to
+   `https://freestoneplumbing.com/api/quote`.
+
+After a code update, run `git pull`, then `sudo systemctl restart freestone`.
+
+## 5. Connect the Domain to the Hosting
+
+The hosting provider will give you the DNS details. Depending on the provider,
+you will do one of the following:
+
+- Change the domain's **nameservers** to the hosting provider's nameservers, or
+- Add DNS records yourself: an `A` record for `@` pointing to the server's IP
+  address, plus an `A` record for `www` or a `CNAME` record pointing `www` to the
+  root domain. On cPanel with an `api.` subdomain, add a record for `api` as well.
+
+DNS changes can take a few hours to spread. Request the SSL certificate only
+after the domain points to the server.
 
 ## Final Production Checklist
-Before considering the website fully deployed, verify each item below. 
-### Domain
 
-- Domain has been purchased
-- Domain is owned by the client
-- DNS records are configured
-- freestoneplumbing.com works
-- www.freestoneplumbing.com works
+### Domain
+- [ ] Domain has been purchased and is owned by the client
+- [ ] DNS records are configured
+- [ ] `https://freestoneplumbing.com` works
+- [ ] `https://www.freestoneplumbing.com` works
 
 ### Hosting
-
-- Python/Flask hosting is configured
-- Dependencies are installed
-- Production environment variables are configured
-- FLASK_DEBUG=False
-- Production WSGI server is running
-- SQLite database has persistent storage
+- [ ] Python app is set up and dependencies are installed
+- [ ] Production environment variables are set, including `RECAPTCHA_SECRET_KEY`
+- [ ] App runs under Gunicorn or cPanel/Passenger, **not** `python app.py`
+- [ ] App restarts automatically after a server reboot
+- [ ] `DATABASE_PATH` is an absolute, persistent, writable location outside the web root
 
 ### HTTPS
-
-- SSL certificate is active
-- Website loads using HTTPS
-- HTTP redirects to HTTPS
-- Both www and non-www versions are tested
-- No mixed-content browser errors occur
+- [ ] SSL certificate is active for every hostname in use (root, www, api)
+- [ ] HTTP redirects to HTTPS
+- [ ] No mixed-content errors in the browser (`API_URL` uses `https://`)
 
 ### Quote Form
-
-- Quote form loads correctly
-- Required fields are validated
-- reCAPTCHA works
-- Quote submission succeeds
-- Quote is saved to the database
-- Email notification is received
-- Error handling works
+- [ ] `https://YOUR-API-HOST/api/health` returns `"status": "healthy"`
+- [ ] Quote form loads and the reCAPTCHA checkbox appears
+- [ ] Required fields are validated
+- [ ] A test submission succeeds
+- [ ] The quote is saved to the database
+- [ ] The notification email arrives at `NOTIFICATION_EMAIL` with the correct time
 
 ### Frontend / Backend
+- [ ] `API_URL` in `frontend/script.js` points to the production API
+- [ ] `ALLOWED_ORIGINS` includes the production domains (www and non-www)
+- [ ] Browser console shows no API or CORS errors
+- [ ] Site works on mobile and desktop
 
-- Production API URL is configured
-- CORS allows the production frontend
-- Browser console shows no API/CORS errors
-- Website works on mobile
-- Website works on desktop
+---
 
 ## API Endpoints
 
 ### POST /api/quote
 
-Submit a quote request.
+Submits a quote request. Required fields: `first_name`, `last_name`, `email`,
+`phone`, `service_type`, `message`.
 
-**Request Body:**
+**Request body:**
 ```json
 {
   "first_name": "John",
   "last_name": "Smith",
   "email": "john@example.com",
-  "phone": "(555) 123-4567",
-  "address": "123 Main St, Santa Fe, NM",
+  "phone": "(604) 555-1234",
+  "address": "123 Main St, Vancouver, BC",
   "service_type": "repair",
-  "preferred_date": "2025-01-15",
+  "preferred_date": "2027-01-15",
   "preferred_time": "morning",
   "message": "Leaky faucet in kitchen",
   "referral": "google",
@@ -252,103 +432,96 @@ Submit a quote request.
 }
 ```
 
-**Success Response:**
+**Success response (200):**
 ```json
 {
   "success": true,
-  "message": "Thank you! Your quote request has been submitted.",
+  "message": "Thank you! Your quote request has been submitted. We will contact you within 24 hours.",
   "quote_id": 1,
   "email_sent": true
 }
 ```
 
+`email_sent` is `false` if the quote was saved but the email could not be sent.
+The submission still counts as a success.
+
+**Error response (400 or 500):**
+```json
+{
+  "success": false,
+  "error": "Missing required fields: phone"
+}
+```
+
 ### GET /api/health
 
-Health check endpoint used to verify that the backend is running.
+Checks that the backend is running.
 
-## Deployment on Traditional Web Hosting
-
-### Option A: Using cPanel with Python
-
-1. Log in to cPanel
-2. Find **Setup Python App** or **Python Selector**
-3. Create a new Python application (3.8+)
-4. Set the application root to the `backend` folder
-5. Set the application startup file to `app.py`
-6. Install dependencies via the cPanel interface
-7. Create and configure your `.env` file
-
-### Option B: Using a VPS (DigitalOcean, Linode, etc.)
-
-1. SSH into your server
-2. Install Python 3 and pip
-3. Clone your repository
-4. Set up a virtual environment:
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
-   ```
-5. Configure your `.env` file
-6. Use Gunicorn as the production server:
-   ```bash
-   gunicorn -w 4 -b 0.0.0.0:5000 app:app
-   ```
-7. Set up Nginx as a reverse proxy
-8. Use systemd or supervisor to keep the app running
-
-### CORS Configuration
-
-For production, update the `ALLOWED_ORIGINS` in `config.py`:
-
-```python
-ALLOWED_ORIGINS = [
-    'https://freestoneplumbing.com',
-    'https://www.freestoneplumbing.com',
-]
+```json
+{
+  "status": "healthy",
+  "timestamp": "2026-12-10T14:30:00.123456"
+}
 ```
 
 ## Database
 
-The SQLite database (`quotes.db`) is created automatically on first run. To view submissions:
+The SQLite database is created automatically at `DATABASE_PATH` when the app
+first starts. Database files are listed in `.gitignore`, so they are never
+committed. Back up the production file regularly.
+
+To view submissions with the `sqlite3` command-line tool, if it is installed:
 
 ```bash
-sqlite3 quotes.db
-sqlite> SELECT * FROM quotes;
+sqlite3 /path/to/quotes.db "SELECT id, created_at, first_name, last_name, service_type, status FROM quotes;"
+```
+
+`created_at` is stored in UTC.
+
+If `sqlite3` is not installed, use Python instead:
+
+```bash
+python -c "import sqlite3; [print(tuple(r)) for r in sqlite3.connect('/path/to/quotes.db').execute('SELECT * FROM quotes')]"
 ```
 
 ## Troubleshooting
 
-### Email not sending
-- Verify Gmail App Password is correct
-- Check that 2-Step Verification is enabled
-- Ensure "Less secure app access" is not being used (use App Password instead)
+The backend prints errors to its log:
+- **cPanel:** the app's log file, or the `stderr.log` in the app folder
+- **systemd:** run `journalctl -u freestone -f`
+
+### Email not sending (`"email_sent": false`)
+- Make sure `SMTP_PASSWORD` is an **App Password**, not the account password
+- Make sure 2-Step Verification is still on and the App Password has not been
+  revoked (changing the account password revokes it)
+- Make sure `SMTP_USERNAME` and `NOTIFICATION_EMAIL` are set
+- Some hosts block outgoing SMTP on port 587. Ask the hosting provider whether it
+  is allowed.
 
 ### reCAPTCHA failing
-- Verify both site key and secret key are correct
-- Check that your domain is registered in reCAPTCHA admin
-- For localhost testing, add `localhost` to allowed domains
+- Make sure the site key (`contact.html`) and the secret key (`.env`) come from
+  the **same** reCAPTCHA site
+- Make sure the domain you are using is listed in the reCAPTCHA admin console
+- For local testing, add `localhost` and browse to `http://localhost:...`
 
 ### CORS errors
-- Add your frontend domain to `ALLOWED_ORIGINS` in `config.py`
-- Ensure the protocol matches (http vs https)
-- Verify the www and non-www versions are configured correctly.
-- Check the browser developer console for the exact CORS error.
+- Add the frontend's exact origin to `ALLOWED_ORIGINS` in `config.py`, then
+  restart the app
+- The protocol (`http` vs `https`), the `www` prefix and the port must all match
+  exactly
+- Check the browser developer console for the exact CORS error
 
-### Website Works on HTTP but Not HTTPS
-- Verify the SSL certificate is installed.
-- Verify the domain is pointing to the correct hosting server.
-- Verify HTTPS is enabled for both the root and www domain.
-- Check for mixed-content errors.
-- Make sure the frontend API URL uses https://.
+### Site works on HTTP but not HTTPS
+- Make sure the SSL certificate is installed for every hostname (root, www, api)
+- Make sure DNS points to the correct server
+- Make sure `API_URL` uses `https://`. Without it, the browser blocks the request
+  as mixed content.
 
-### Quote Form Does Not Submit
-Check the following:
-- The Flask application is running.
-- /api/quote is accessible.
-- API_URL in script.js points to the correct production API.
-- CORS is configured correctly.
-- reCAPTCHA is configured for the production domain.
-- The production environment variables are present.
-- The database is writable.
-- The application logs do not show errors.
+### Quote form does not submit
+- `/api/health` responds from the production URL
+- `API_URL` in `frontend/script.js` is correct
+- CORS is configured for the page's origin
+- reCAPTCHA includes the production domain
+- Production environment variables are present
+- The database file **and its folder** can be written to by the app's user
+- The application log shows no errors
